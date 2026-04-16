@@ -25,24 +25,21 @@ All queries are strictly **read-only**. `run_query` wraps every execution in a `
 
 ## Step 1 — Create your databases.json
 
-The server looks for connection strings in this file. Copy the example and fill in your credentials:
+Create the config file with your PostgreSQL connection strings (no clone needed):
 
 ```bash
-cp databases.example.json databases.json
-```
-
-```json
+mkdir -p ~/.config/pg-readonly-mcp
+cat > ~/.config/pg-readonly-mcp/databases.json << 'EOF'
 {
   "mydb":    "postgresql://user:password@localhost:5432/mydbname",
   "staging": "postgresql://readonly_user:password@staging-host:5432/stagingdb"
 }
+EOF
 ```
 
 The keys (`"mydb"`, `"staging"`) are the names passed to every tool as the `db` argument.
 
-### Where to put databases.json
-
-The server searches these locations in order:
+### Where the server looks for databases.json
 
 | Priority | Location |
 |---|---|
@@ -50,12 +47,7 @@ The server searches these locations in order:
 | 2 | `~/.config/pg-readonly-mcp/databases.json` |
 | 3 | `./databases.json` (current working directory) |
 
-For a persistent install, the recommended location is:
-
-```bash
-mkdir -p ~/.config/pg-readonly-mcp
-cp databases.json ~/.config/pg-readonly-mcp/databases.json
-```
+`~/.config/pg-readonly-mcp/databases.json` is the recommended location for any persistent install.
 
 ---
 
@@ -87,9 +79,19 @@ Replace `/Users/yourname/` with your actual home directory. Restart Claude Deskt
 
 ### Claude Code (CLI)
 
+Add to the current project only:
+
 ```bash
 claude mcp add postgres \
-  -e PG_MCP_CONFIG=/Users/yourname/.config/pg-readonly-mcp/databases.json \
+  -e PG_MCP_CONFIG=$HOME/.config/pg-readonly-mcp/databases.json \
+  -- uvx --from git+https://github.com/kennedybacelar/my_postgresql_mcp pg-readonly-mcp
+```
+
+Add globally across all your projects (`-s user`):
+
+```bash
+claude mcp add postgres -s user \
+  -e PG_MCP_CONFIG=$HOME/.config/pg-readonly-mcp/databases.json \
   -- uvx --from git+https://github.com/kennedybacelar/my_postgresql_mcp pg-readonly-mcp
 ```
 
