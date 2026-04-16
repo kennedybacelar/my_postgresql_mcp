@@ -2,6 +2,7 @@
 """PostgreSQL MCP Server — explore any configured database from Claude."""
 
 import json
+import os
 import re
 import decimal
 import datetime
@@ -15,20 +16,39 @@ from fastmcp import FastMCP
 # Config
 # ---------------------------------------------------------------------------
 
-CONFIG_FILE = Path(__file__).parent / "databases.json"
+
+def _resolve_config_path() -> Path:
+    """
+    Locate databases.json in priority order:
+      1. PG_MCP_CONFIG env var (absolute or relative path)
+      2. ~/.config/pg-readonly-mcp/databases.json  (XDG-style user config)
+      3. ./databases.json  (CWD fallback, for local dev)
+    """
+    if env := os.environ.get("PG_MCP_CONFIG"):
+        return Path(env).expanduser().resolve()
+
+    xdg = Path.home() / ".config" / "pg-readonly-mcp" / "databases.json"
+    if xdg.exists():
+        return xdg
+
+    return Path.cwd() / "databases.json"
 
 
 def _load_databases() -> dict[str, str]:
-    if not CONFIG_FILE.exists():
+    config_path = _resolve_config_path()
+    if not config_path.exists():
         raise FileNotFoundError(
-            f"databases.json not found at {CONFIG_FILE}. "
-            "Create it with your connection strings (see README)."
+            "No databases.json found. Searched in order:\n"
+            "  1. $PG_MCP_CONFIG env var\n"
+            f"  2. {Path.home() / '.config' / 'pg-readonly-mcp' / 'databases.json'}\n"
+            f"  3. {Path.cwd() / 'databases.json'}\n"
+            "Create one of the above or set PG_MCP_CONFIG=/path/to/databases.json."
         )
     try:
-        with open(CONFIG_FILE) as f:
+        with open(config_path) as f:
             return json.load(f)
     except json.JSONDecodeError as e:
-        raise ValueError(f"databases.json is not valid JSON: {e}")
+        raise ValueError(f"databases.json at {config_path} is not valid JSON: {e}")
 
 
 # ---------------------------------------------------------------------------
@@ -277,9 +297,6 @@ async def run_query(db: str, sql: str) -> list[dict[str, Any]]:
     """
     conn = await _connect(db)
     try:
-        # Start a read-only transaction explicitly so we can always roll it back.
-        # readonly=True → PostgreSQL blocks INSERT/UPDATE/DELETE/TRUNCATE at the engine level.
-        # The explicit rollback also undoes any DDL (PostgreSQL DDL is transactional).
         txn = conn.transaction(readonly=True)
         await txn.start()
         try:
@@ -288,7 +305,6 @@ async def run_query(db: str, sql: str) -> list[dict[str, Any]]:
         except asyncpg.PostgresError as e:
             raise ValueError(f"Query failed: {e}")
         finally:
-            # Always roll back — nothing can ever persist, not even DDL.
             await txn.rollback()
     finally:
         await conn.close()
@@ -436,5 +452,9 @@ async def search_column_names(db: str, keyword: str) -> list[dict[str, str]]:
 # Entry point
 # ---------------------------------------------------------------------------
 
-if __name__ == "__main__":
+def main() -> None:
     mcp.run()
+
+
+if __name__ == "__main__":
+    main()

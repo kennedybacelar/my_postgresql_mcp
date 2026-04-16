@@ -1,8 +1,19 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
 [project]
-name = "my-postgresql-mcp"
+name = "pg-readonly-mcp"
 version = "0.1.0"
+description = "A read-only PostgreSQL MCP server for Claude"
 requires-python = ">=3.11"
 dependencies = [
     "fastmcp>=2.0",
     "asyncpg>=0.29",
 ]
+
+[project.scripts]
+pg-readonly-mcp = "pg_readonly_mcp.server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pg_readonly_mcp"]

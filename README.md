@@ -1,8 +1,12 @@
-# PostgreSQL MCP Server
+# pg-readonly-mcp
 
-A production-ready MCP server built with [FastMCP](https://github.com/jlowin/fastmcp) that lets Claude explore any PostgreSQL database you point it at.
+A read-only PostgreSQL MCP server for Claude. Lets Claude explore any PostgreSQL database you point it at — schema, data, statistics, relationships — without being able to mutate anything.
 
-## Features
+Install directly from GitHub with `uvx`. No local clone required.
+
+---
+
+## Tools
 
 | Tool | Description |
 |---|---|
@@ -10,106 +14,134 @@ A production-ready MCP server built with [FastMCP](https://github.com/jlowin/fas
 | `list_tables(db)` | List every user table with schema |
 | `describe_table(db, table)` | Columns, types, nullability, PKs, FKs |
 | `get_sample_rows(db, table, limit)` | Fetch up to 100 sample rows |
-| `run_query(db, sql)` | Run any read-only SELECT (enforced at the DB level) |
+| `run_query(db, sql)` | Run any SELECT (enforced read-only at DB level) |
 | `get_table_stats(db, table)` | Estimated row count + sizes on disk |
 | `find_relationships(db)` | All foreign key relationships in the DB |
 | `search_column_names(db, keyword)` | Find tables/columns matching a keyword |
 
-All queries are strictly **read-only**. `run_query` wraps every execution in a `READ ONLY` transaction that is always rolled back, so no mutation can ever persist.
+All queries are strictly **read-only**. `run_query` wraps every execution in a `READ ONLY` transaction that is always rolled back — no mutation can ever persist.
 
 ---
 
-## Setup
+## Step 1 — Create your databases.json
 
-### 1. Install dependencies
+The server looks for connection strings in this file. Copy the example and fill in your credentials:
 
 ```bash
-uv sync
+cp databases.example.json databases.json
 ```
-
-### 2. Configure your databases
-
-Edit `databases.json` with named connections:
 
 ```json
 {
   "mydb":    "postgresql://user:password@localhost:5432/mydbname",
-  "staging": "postgresql://user:password@staging-host:5432/stagingdb"
+  "staging": "postgresql://readonly_user:password@staging-host:5432/stagingdb"
 }
 ```
 
-The keys (`"mydb"`, `"staging"`) are the names you pass to every tool as the `db` argument.
+The keys (`"mydb"`, `"staging"`) are the names passed to every tool as the `db` argument.
 
-### 3. Run the server
+### Where to put databases.json
+
+The server searches these locations in order:
+
+| Priority | Location |
+|---|---|
+| 1 | Path in `PG_MCP_CONFIG` env var |
+| 2 | `~/.config/pg-readonly-mcp/databases.json` |
+| 3 | `./databases.json` (current working directory) |
+
+For a persistent install, the recommended location is:
 
 ```bash
-uv run server.py
+mkdir -p ~/.config/pg-readonly-mcp
+cp databases.json ~/.config/pg-readonly-mcp/databases.json
 ```
-
-FastMCP defaults to stdio transport, which is what Claude Desktop expects.
 
 ---
 
-## Wiring into Claude Desktop
+## Step 2 — Add to Claude
 
-Find (or create) your Claude Desktop config file:
+### Claude Desktop
 
-- **macOS**: `~/Library/Application Support/Claude/claude_desktop_config.json`
-- **Windows**: `%APPDATA%\Claude\claude_desktop_config.json`
-
-Add the server under `mcpServers`:
+Edit `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS) or `%APPDATA%\Claude\claude_desktop_config.json` (Windows):
 
 ```json
 {
   "mcpServers": {
     "postgres": {
-      "command": "uv",
+      "command": "uvx",
       "args": [
-        "run",
-        "--project", "/absolute/path/to/my_postgresql_mcp",
-        "/absolute/path/to/my_postgresql_mcp/server.py"
-      ]
+        "--from",
+        "git+https://github.com/kennedybacelar/my_postgresql_mcp",
+        "pg-readonly-mcp"
+      ],
+      "env": {
+        "PG_MCP_CONFIG": "/Users/yourname/.config/pg-readonly-mcp/databases.json"
+      }
     }
   }
 }
 ```
 
-Restart Claude Desktop and the tools will appear automatically.
+Replace `/Users/yourname/` with your actual home directory. Restart Claude Desktop.
 
----
-
-## Wiring into Claude Code (claude.ai)
-
-Run the server with the `streamable-http` transport:
-
-```python
-# at the bottom of server.py, swap mcp.run() for:
-mcp.run(transport="streamable-http", host="127.0.0.1", port=8000)
-```
-
-Start it:
+### Claude Code (CLI)
 
 ```bash
-uv run server.py
+claude mcp add postgres \
+  -e PG_MCP_CONFIG=/Users/yourname/.config/pg-readonly-mcp/databases.json \
+  -- uvx --from git+https://github.com/kennedybacelar/my_postgresql_mcp pg-readonly-mcp
 ```
 
-Then register it with Claude Code:
+Verify it was added:
 
 ```bash
-claude mcp add postgres --transport http http://127.0.0.1:8000/mcp
+claude mcp list
 ```
 
 ---
 
-## Security notes
+## Pinning to a specific version
 
-- **`run_query`** runs inside a `readonly=True` transaction that is always rolled back. DML is blocked at the engine level; DDL is undone by the rollback (PostgreSQL DDL is transactional).
-- **`get_sample_rows`** and **`get_table_stats`** validate table/schema identifiers against `[A-Za-z0-9_]` before interpolating them into SQL.
-- Connection credentials live only in `databases.json`. Do not commit that file if it contains real passwords — add it to `.gitignore`.
+For production stability, pin to a tag or commit instead of tracking `HEAD`:
+
+```bash
+# by tag
+"git+https://github.com/kennedybacelar/my_postgresql_mcp@v0.1.0"
+
+# by commit
+"git+https://github.com/kennedybacelar/my_postgresql_mcp@<commit-sha>"
+```
 
 ---
 
-## Example session with Claude
+## Local development
+
+```bash
+git clone git@github.com:kennedybacelar/my_postgresql_mcp.git
+cd my_postgresql_mcp
+uv sync
+cp databases.example.json databases.json   # then edit with your credentials
+uv run pg-readonly-mcp                     # starts the stdio server
+```
+
+Test the local build with uvx before pushing:
+
+```bash
+uvx --from . pg-readonly-mcp
+```
+
+---
+
+## Security
+
+- **`run_query`** executes inside a `readonly=True` transaction that is always rolled back. DML is blocked at the PostgreSQL engine level; DDL is undone by the rollback (PostgreSQL DDL is transactional).
+- **`get_sample_rows`** and **`get_table_stats`** validate schema and table identifiers against `[A-Za-z0-9_]` before interpolating them into SQL.
+- `databases.json` is gitignored. Never commit a file containing real credentials.
+
+---
+
+## Example session
 
 ```
 You: What databases do you have access to?
@@ -128,5 +160,5 @@ You: Find all columns related to "email"
 Claude: [calls search_column_names("mydb", "email")] → [{table: "users", column: "email"}, ...]
 
 You: Run SELECT count(*) FROM users WHERE created_at > now() - interval '7 days'
-Claude: [calls run_query("mydb", "SELECT count(*) FROM users ...")] → [{count: 1423}]
+Claude: [calls run_query("mydb", "...")] → [{count: 1423}]
 ```

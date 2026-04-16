@@ -1,0 +1,4 @@
+{
+  "mydb": "postgresql://user:password@localhost:5432/mydbname",
+  "staging": "postgresql://user:password@staging-host:5432/stagingdb"
+}
